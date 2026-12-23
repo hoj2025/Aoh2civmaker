@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>문명의 시대2 문명 편집기</title>
+<style>
+body { margin: 1em; font: 18px/1.55 sans-serif; color: black; background: white; overflow-wrap: anywhere }
+h1 { font-size: 1.6em; margin: 0 0 .6em }
+h2 { font-size: 1.3em; margin: .8em 0 .35em }
+p { margin: .35em 0 }
+button, input, select, code, small { font: inherit; max-width: 100%; box-sizing: border-box }
+button, summary, select, input[type=color] { cursor: pointer }
+button:disabled { cursor: default }
+input[type=color] { width: 3em; height: 1.8em; vertical-align: middle }
+input.text { width: 8em }
+#tag { width: 13em }
+.row, .chooser { display: flex; gap: .35em .55em; flex-wrap: wrap; align-items: center; margin: .35em 0 }
+.chooser { margin: 0 }
+[hidden] { display: none !important }
+#entries { max-height: 16em; overflow: auto }
+#entries .item { overflow-wrap: anywhere }
+#guide { max-width: 44em }
+details { margin: .7em 0 }
+img { vertical-align: middle }
+.warn, [role=alert] { color: #b00020 }
+.over { outline: 3px dashed #2563eb }
+.entry.active { background: #e8f0fe }
+body.busy { cursor: progress }
+@media (min-width: 960px) {
+  #work:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2em; align-items: start }
+  #work > .row { grid-column: 1 / -1 }
+  #queuePanel { position: sticky; top: 0; max-height: 100vh; overflow: auto }
+}
+</style>
+</head>
+<body>
+<h1>문명의 시대2 문명 편집기</h1>
+<main>
+<input id="indexFile" type="file" hidden>
+<input id="countryFile" type="file" multiple hidden>
+<input id="flagFile" type="file" accept="image/*" hidden>
+<section id="start">
+<div id="indexDrop">
+<p>game/civilizations 폴더의 Age_of_Civilizations 파일을 선택하거나 여기에 끌어 놓으시오.</p>
+<button id="chooseIndex">목록 파일 선택</button>
+</div>
+<p id="initialError" role="alert"></p>
+</section>
+<section id="work" hidden>
+<div class="row">Age_of_Civilizations <span><span id="total">0</span> 문명 등록되어 있습니다.</span> <button id="changeIndex">목록 변경</button></div>
+<section id="editPanel">
+<h2 id="editTitle">문명 생성</h2>
+<div class="row"><button id="loadCountry">문명 파일 불러오기 (여러 개 가능)</button><button id="reset">새로 작성</button></div>
+<div class="row"><label for="tag">문명 태그</label><input id="tag" type="text" autocomplete="off" spellcheck="false" maxlength="240"><span id="tagHint"></span></div>
+<div class="row"><label for="mainColor">문명 색상</label><input type="color" id="mainColor"><input class="text" aria-label="문명 색상 HEX" maxlength="7" spellcheck="false" id="mainHex"><span id="rgb"></span></div>
+<div class="row">국기 <button id="flagDrop"><span id="flagName">이미지 선택 또는 드래그 앤 드롭</span></button><span id="flagDim"></span><button hidden id="clearFlag">이미지 제거</button></div>
+<div id="preview" hidden class="row">
+<button id="saveSmall" title="PNG 저장">flags 27*18 <img hidden id="small" width="27" height="18" alt=""></button>
+<button id="saveLarge" title="PNG 저장">flagsH 68*44 <img hidden id="large" width="68" height="44" alt=""></button>
+</div>
+<p id="flagNote"></p>
+<details id="rib">
+<summary>리본 설정 <span id="ribInfo"></span></summary>
+<div class="row"><label for="ribId">리본 ID</label><input class="text" id="ribId" autocomplete="off"></div>
+<div id="ribColors"></div><button id="plusColor">색상 추가</button>
+</details>
+<button id="stage"><span id="stageText">변경 목록에 추가</span></button>
+<span id="toast" hidden role="status"></span>
+<p role="alert" id="editError"></p>
+</section>
+<section id="queuePanel">
+<h2><span id="count">0</span>개 문명 변경점 있음</h2>
+<div id="entries" role="region" aria-label="변경된 문명 목록" tabindex="0"></div>
+<button id="clearQueue" hidden>모두 비우기</button>
+<p><span id="civCount">0</span> 문명 파일 변경됨, <span id="smallCount">0</span> 국기 파일 변경됨 (<span id="largeCount">0</span>)</p>
+<div id="changes"></div>
+<p><button disabled id="export">ZIP으로 일괄 저장</button></p>
+<p id="exportError" role="alert"></p><p id="zipHint"></p><p id="status" role="status"></p>
+</section>
+</section>
+</main>
+<details id="guide"><summary>사용법</summary>
+<p>1. Age_of_Civilizations을 열고 새 문명 태그를 입력하거나 기존 문명 파일을 불러옵니다.</p>
+<p>2. 국기 이미지를 올리면 자동으로 크기가 27*18과 68*44로 저장되고, 파일 형식이 png로 변환됩니다. 대부분의 이미지 형식을 지원합니다.</p>
+<p>3. 문명마다 변경 목록에 추가하고(입력칸에서 Enter) zip으로 일괄 저장합니다.</p>
+<p>4. zip 파일의 압축을 풀고 game/ 경로에 붙여넣습니다.</p>
+<p>ps. ZIP에는 civilizations, flags, flagsH 폴더가 포함됩니다. 탭을 닫거나 새로고침하면 모든 작업 내용이 사라지니 주의하십시오.</p>
+</details>
+<script>
+const crcTable=Uint32Array.from({length:256},(_,x)=>{
+ for(let i=0;i<8;i++)x=x&1?(x>>>1)^0xedb88320:x>>>1;
+ return x>>>0
+});
+function crc32(bytes){
+ let crc=0xffffffff;for(let b of bytes)crc=(crc>>>8)^crcTable[(crc^b)&255];return (crc^0xffffffff)>>>0
+}
+function packageZip(entries){
+ check(entries.length<65535,'한 번에 저장할 파일 수가 너무 많습니다.');
+ const now=new Date(),date=(now.getFullYear()-1980)<<9|(now.getMonth()+1)<<5|now.getDate(),time=now.getHours()<<11|now.getMinutes()<<5|now.getSeconds()>>1;
+ let locals=[],dirs=[],offset=0,dirLen=0;
+ function fields(...items){
+  let bytes=new Uint8Array(items.reduce((s,it)=>s+(Array.isArray(it)?4:2),0)),v=new DataView(bytes.buffer),p=0;
+  for(const it of items)if(Array.isArray(it)){v.setUint32(p,it[0],true);p+=4}else{v.setUint16(p,it,true);p+=2}
+  return bytes
+ }
+ for(const [path,bytes] of entries){
+  const name=enc.encode(path),n=bytes.length;
+  let common=[20,2048,0,time,date,[crc32(bytes)],[n],[n],name.length,0];
+  let local=fields([0x04034b50],...common),dir=fields([0x02014b50],20,...common,0,0,0,[path.endsWith('/')?16:0],[offset]);
+  locals.push(local,name,bytes);dirs.push(dir,name);offset+=local.length+name.length+n;dirLen+=dir.length+name.length
+ }
+ const tail=fields([0x06054b50],0,0,entries.length,entries.length,[dirLen],[offset],0);
+ check(offset+dirLen+tail.length<0xffffffff,'ZIP 파일이 너무 큽니다.');
+ let result=new Uint8Array(offset+dirLen+tail.length),pos=0;
+ for(let block of [...locals,...dirs,tail]){result.set(block,pos);pos+=block.length}
+ return result
+}
+</script>
+<script>
+'use strict';
+const CATALOG='Age_of_Civilizations', enc=new TextEncoder(), hex=n=>n.toString(16).padStart(2,'0').toUpperCase();
+const from64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const header=from64('rO0ABXNyADxhZ2Uub2YuY2l2aWxpemF0aW9uczIuamFrb3dza2kubHVrYXN6LkNpdmlsaXphdGlvbl9HYW1lRGF0YTMAAAAAAAAAAAIABUkAAmlCSQACaUdJAAJpUkwAB3NDaXZUYWd0ABJMamF2YS9sYW5nL1N0cmluZztMAAtzcl9HYW1lRGF0YXQAS0xhZ2Uvb2YvY2l2aWxpemF0aW9uczIvamFrb3dza2kvbHVrYXN6L0NpdmlsaXphdGlvbl9TZXJ2aWNlUmliYm9uX0dhbWVEYXRhO3hw'), ribbon=from64('c3IASWFnZS5vZi5jaXZpbGl6YXRpb25zMi5qYWtvd3NraS5sdWthc3ouQ2l2aWxpemF0aW9uX1NlcnZpY2VSaWJib25fR2FtZURhdGEAAAAAAAAAAAIAAkwAB2xDb2xvcnN0ABBMamF2YS91dGlsL0xpc3Q7TAAGc1NSVEFHcQB+AAF4cHNyABNqYXZhLnV0aWwuQXJyYXlMaXN0eIHSHZnHYZ0DAAFJAARzaXpleHA='), colorClass=from64('c3IANGFnZS5vZi5jaXZpbGl6YXRpb25zMi5qYWtvd3NraS5sdWthc3ouQ29sb3JfR2FtZURhdGEAAAAAAAAAAAIAA0YAAmZCRgACZkdGAAJmUnhw'), colorRef=from64('c3EAfgAK');
+function check(ok,msg='지원하지 않는 문명 파일입니다.'){if(!ok)throw Error(msg)}
+function validTag(s){
+ check(/^[A-Za-z0-9_+.-]+$/.test(s)&&s.length<=240&&!/^[.]|[.]$/.test(s),'태그에는 영문, 숫자, 밑줄, 점, +, -를 사용하세요. 점은 태그의 맨 처음이나 끝에 올 수 없습니다.');
+ check(!/^(con|aux|nul|prn|com[1-9]|lpt[1-9])([.]|$)/i.test(s)&&s.toLowerCase()!==CATALOG.toLowerCase(),'파일명으로 사용할 수 없는 태그입니다.');
+}
+function toHex(rgb){return '#'+rgb.map(hex).join('')}
+function rgbOf(code){check(/^#[0-9A-Fa-f]{6}$/.test(code),'색상값을 #RRGGBB 형식으로 입력하세요.');return code.slice(1).match(/../g).map(x=>parseInt(x,16))}
+function parseCiv(bytes){
+ const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ let p=0;
+ function expect(arr){for(let x of arr)check(bytes[p++]===x)}
+ function int(){let v=dv.getInt32(p);p+=4;return v}
+ function str(){
+  expect([116]);let n=dv.getUint16(p);p+=2;check(n<=bytes.length-p);
+  const raw=bytes.subarray(p,p+n);p+=n;
+  check(raw.every(x=>x>0&&x<128),'태그에 지원하지 않는 문자가 있습니다.');
+  return new TextDecoder().decode(raw)
+ }
+ expect(header);const bgr=[int(),int(),int()];check(bgr.every(x=>x>=0&&x<=255));
+ const tag=str();validTag(tag);
+ let item={tag,main:toHex(bgr.reverse()),sr:null,colors:[],flag:null};
+ if(bytes[p]===112) p++;
+ else{
+  expect(ribbon);let n=int();expect([119,4]);check(n===int()&&n>=0&&n<=1024);
+  for(let i=0;i<n;i++){
+   expect(i?colorRef:colorClass);
+   let raw=bytes.slice(p,p+12),channels=[];
+   for(let k=0;k<3;k++){let f=dv.getFloat32(p);p+=4;check(f>=0&&f<=1);channels.unshift(Math.round(f*255))}
+   let value=toHex(channels);item.colors.push({value,original:value,raw})
+  }
+  let id=null;expect([120]);if(bytes[p]===112)p++;else id=str();
+  item.sr={id}
+ }
+ check(p===bytes.length);return item
+}
+function writeCiv(item){
+ validTag(item.tag);
+ let out=[];
+ function put(a){for(let v of a)out.push(v)}
+ function int(n){out.push(n>>>24,n>>>16&255,n>>>8&255,n&255)}
+ function str(s){
+  if(s===null){out.push(112);return}
+  check(/^[\x20-\x7e]*$/.test(s)&&s.length<=65535,'리본 ID는 영문, 숫자 등 아스키 문자로 입력하세요.');
+  out.push(116,s.length>>8,s.length&255);put(enc.encode(s))
+ }
+ put(header);rgbOf(item.main).reverse().forEach(int);str(item.tag);
+ if(!item.sr)out.push(112);
+ else{
+  let n=item.colors.length;check(n<=1024,'리본 색상이 너무 많습니다.');
+  put(ribbon);int(n);put([119,4]);int(n);
+  item.colors.forEach((c,i)=>{
+   put(i?colorRef:colorClass);
+   if(c.raw&&c.original===c.value)put(c.raw);
+   else{
+    let data=new DataView(new ArrayBuffer(12));
+    rgbOf(c.value).reverse().forEach((v,j)=>data.setFloat32(j*4,v/255));
+    put(new Uint8Array(data.buffer))
+   }
+  });
+  out.push(120);str(item.sr.id)
+ }
+ return Uint8Array.from(out)
+}
+function readCatalog(bytes){
+ check(bytes.length<20000000,'목록 파일이 너무 큽니다. 올바른 파일을 선택하세요.');
+ let wide=bytes[0]===255&&bytes[1]===254?'LE':bytes[0]===254&&bytes[1]===255?'BE':'';
+ let bom=wide?2:bytes[0]===239&&bytes[1]===187&&bytes[2]===191?3:0;
+ let text='';
+ if(wide)text=new TextDecoder(wide==='LE'?'utf-16le':'utf-16be',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(bom));
+ else for(let i=bom;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));
+ check(!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)&&(!text.trim()||text.includes(';')||/^[\w.+-]+$/.test(text.trim())),'세미콜론으로 구분된 Age_of_Civilizations 파일을 선택하세요.');
+ const tags=new Set(text.split(';').map(x=>x.trim().toLowerCase()).filter(Boolean));
+ function encode(s){
+  let b=new Uint8Array(bom+s.length*(wide?2:1));b.set(bytes.subarray(0,bom));let v=new DataView(b.buffer);
+  for(let i=0;i<s.length;i++)if(wide)v.setUint16(bom+i*2,s.charCodeAt(i),wide==='LE');else b[bom+i]=s.charCodeAt(i);
+  return b
+ }
+ return {tags,text,encode}
+}
+const key=s=>s.toLowerCase();
+function plan(base,queue){
+ const seen=new Set(),sources=new Set(),renames=new Map(),extra=[];
+ for(let entry of queue){
+  const {tag,source}=entry;validTag(tag);
+  let t=key(tag),s=source?key(source):'';
+  check(!seen.has(t),'변경 목록에 같은 태그가 있습니다. 목록에서 해당 문명을 선택해 수정하세요.');
+  check(!s||!sources.has(s),'같은 원본 문명을 두 번 수정할 수 없습니다. 변경 목록에서 기존 작업을 선택하세요.');
+  check(!base.tags.has(t)||t===s,'이미 등록된 태그입니다. 기존 문명 파일을 불러오거나 다른 태그를 입력하세요.');
+  if(s)sources.add(s);seen.add(t);
+  if(s&&base.tags.has(s)){if(source!==tag)renames.set(s,tag)}
+  else extra.push(tag)
+ }
+ return {extra,renames,get text(){
+  let text=base.text;
+  if(renames.size)text=text.split(';').map(x=>{
+   let match=renames.get(key(x.trim()));return match?x.replace(x.trim(),match):x
+  }).join(';');
+  if(extra.length){
+   let end=text.trimEnd();
+   text=end+(end&&!end.endsWith(';')?';':'')+extra.join(';')+';'+text.slice(end.length)
+  }
+  return text
+ }}
+}
+function renderFlag(img,width,height){
+ const c=document.createElement('canvas');c.width=width;c.height=height;
+ const g=c.getContext('2d');g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
+ g.drawImage(img,0,0,width,height);
+ let url=c.toDataURL('image/png');check(url.startsWith('data:image/png;base64,'),'PNG를 만들지 못했습니다. 다른 이미지를 선택하세요.');return url
+}
+async function convertFlag(file){
+ const url=URL.createObjectURL(file),img=new Image();
+ try{
+  await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('이미지를 읽을 수 없습니다. PNG, JPG, WEBP 등 브라우저에서 열리는 이미지를 선택하세요.'));img.src=url});
+  check(img.naturalWidth&&img.naturalHeight,'이미지의 크기를 확인할 수 없습니다.');
+  return {name:file.name,dim:img.naturalWidth+' × '+img.naturalHeight,small:renderFlag(img,27,18),large:renderFlag(img,68,44)}
+ }finally{URL.revokeObjectURL(url)}
+}
+async function archive(base,queue){
+ check(queue.length,'먼저 문명을 변경 목록에 추가하세요.');
+ const result=plan(base,queue),entries=['civilizations/','flags/','flagsH/'].map(dir=>[dir,new Uint8Array()]);
+ entries.push(['civilizations/'+CATALOG,base.encode(result.text)]);
+ for(const item of queue){
+  entries.push(['civilizations/'+item.tag,writeCiv(item)]);
+  if(item.flag){
+   entries.push(['flags/'+item.tag+'.png',from64(item.flag.small.split(',')[1])]);
+   entries.push(['flagsH/'+item.tag+'.png',from64(item.flag.large.split(',')[1])])
+  }
+ }
+ return packageZip(entries)
+}
+
+const $=id=>document.getElementById(id),txt=(id,s)=>$(id).textContent=s;
+const initialRibbon=()=>[{value:'#FFD600'},{value:'#005BBB'}];
+const fresh=()=>({tag:'',source:null,main:'#4169E1',sr:{id:'20'},colors:initialRibbon(),flag:null});
+const clone=item=>({...item,sr:item.sr?{...item.sr}:null,colors:item.colors.map(c=>({...c}))});
+let base=null,queue=[],draft=fresh(),active=-1,dirty=false,unsaved=false,busy=false,timer;
+function toast(s){txt('toast',s);$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3000)}
+function setError(error,where='editError'){
+ const id=base?where:'initialError';
+ txt(id,error instanceof RangeError?'파일이 손상되었거나 지원하지 않는 형식입니다.':error.message||String(error));
+ $(id).scrollIntoView({block:'nearest'})
+}
+function clearErrors(){for(let id of ['initialError','editError','exportError'])txt(id,'')}
+function touch(){dirty=true;clearErrors();txt('status','')}
+function resetOk(){return !dirty||confirm('아직 변경 목록에 반영하지 않은 입력을 지울까요?')}
+function guard(fn,where){return async(...args)=>{
+ if(busy)return;
+ clearErrors();busy=true;document.body.classList.add('busy');document.querySelector('main').inert=true;
+ try{await fn(...args)}catch(e){setError(e,where)}
+ finally{busy=false;document.querySelector('main').inert=false;document.body.classList.remove('busy')}
+}}
+function hookFile(input,drop,handler){
+ const field=$(input),receive=guard(handler);
+ const send=list=>{const files=[...list];if(files.length)receive(field.multiple?files:files[0])};
+ field.onchange=()=>{send(field.files);field.value=''};
+ const target=$(drop);
+ target.onclick=()=>field.click();
+ target.ondragover=e=>{e.preventDefault();target.classList.add('over')};
+ target.ondragleave=()=>target.classList.remove('over');
+ target.ondrop=e=>{e.preventDefault();target.classList.remove('over');send(e.dataTransfer.files)}
+}
+window.addEventListener('dragover',e=>e.preventDefault());
+window.addEventListener('drop',e=>e.preventDefault());
+window.addEventListener('beforeunload',e=>{if(dirty||unsaved){e.preventDefault();e.returnValue=''}});
+$('changeIndex').onclick=()=>$('indexFile').click();
+async function openIndex(file){
+ check(/^Age_of_Civilizations(?:\s*\(\d+\))?(?:\.txt)?$/i.test(file.name),'Age_of_Civilizations 파일을 선택하세요.');
+ const loaded=readCatalog(new Uint8Array(await file.arrayBuffer()));
+ if((queue.length||dirty)&&!confirm('목록을 바꾸면 현재 작업이 초기화됩니다. 계속할까요?'))return;
+ base=loaded;queue=[];unsaved=false;
+ $('start').hidden=true;$('work').hidden=false;txt('total',base.tags.size.toLocaleString('ko-KR'));
+ edit();window.scrollTo(0,0)
+}
+async function openCiv(file){
+ check(base,'먼저 목록을 여세요.');
+ check(file.size<2000000,'문명 파일의 크기를 확인하세요.');
+ const item=parseCiv(new Uint8Array(await file.arrayBuffer()));item.source=item.tag;
+ let pos=queue.findIndex(q=>key(q.source||q.tag)===key(item.tag)||key(q.tag)===key(item.tag));
+ if(!resetOk())return;
+ if(pos>=0){edit(queue[pos],pos);toast('이미 목록에 담긴 작업을 열었습니다.');return}
+ edit(item);toast(item.tag+' 문명 파일을 불러왔습니다.')
+}
+async function openCivs(files){
+ if(files.length===1)return openCiv(files[0]);
+ check(base,'먼저 목록을 여세요.');
+ let next=queue.slice(),failed=[],skipped=0;
+ for(const file of files){
+  try{
+   check(file.size<2000000);
+   const item=parseCiv(new Uint8Array(await file.arrayBuffer()));item.source=item.tag;
+   if(next.some(q=>key(q.source||q.tag)===key(item.tag)||key(q.tag)===key(item.tag))){skipped++;continue}
+   plan(base,[...next,item]);next.push(item)
+  }catch(e){failed.push(file.name)}
+ }
+ const added=next.length-queue.length;
+ if(added){queue=next;unsaved=true;txt('status','');renderQueue();hintTag()}
+ toast(added+'개 문명을 목록에 담았습니다.'+(skipped?' 이미 담긴 '+skipped+'개는 건너뛰었습니다.':''));
+ check(!failed.length,'불러오지 못한 파일: '+failed.join(', '))
+}
+async function openFlag(file){
+ check(base,'먼저 목록을 여세요.');
+ draft.flag=await convertFlag(file);touch();showFlag()
+}
+hookFile('indexFile','indexDrop',openIndex);
+hookFile('countryFile','loadCountry',openCivs);
+hookFile('flagFile','flagDrop',openFlag);
+function hintTag(){
+ let tag=$('tag').value.trim(),s=draft.source,found=s&&base.tags.has(key(s));
+ let hint='태그가 문명 파일명이 됩니다.',warn=false;
+ if(tag){
+  try{
+   plan(base,queue.filter((_,i)=>i!==active).concat({tag,source:s}));
+   if(found&&s===tag)hint='기존 태그를 유지합니다.';
+   else if(found){hint=s+' → '+tag+' 교체 ,  기존 파일은 삭제되지 않습니다.';warn=true}
+   else hint='목록 끝에 '+tag+'; 추가'
+  }catch(e){hint=e.message;warn=true}
+ }
+ txt('tagHint',hint);$('tagHint').classList.toggle('warn',warn)
+}
+$('tag').oninput=()=>{touch();hintTag()};
+function colorFields(picker,input,value,change){
+ picker.value=value;input.value=value;
+ picker.oninput=()=>{input.value=picker.value.toUpperCase();touch();change(input.value)};
+ input.oninput=()=>{touch();let hex=input.value.trim().replace(/^#/,'');if(/^[0-9a-f]{6}$/i.test(hex)){let value='#'+hex.toUpperCase();picker.value=value;change(value)}};
+ input.onblur=()=>{let hex=input.value.trim().replace(/^#/,'');if(/^[0-9a-f]{6}$/i.test(hex))input.value='#'+hex.toUpperCase()}
+}
+function updateMain(value){draft.main=value;txt('rgb','RGB  '+rgbOf(value).join(' , '))}
+function showFlag(){
+ let f=draft.flag;$('preview').hidden=!f;
+ for(let size of ['small','large']){
+  let img=$(size);img.hidden=!f;if(f)img.src=f[size];else img.removeAttribute('src')
+ }
+ $('clearFlag').hidden=!f;$('saveSmall').disabled=$('saveLarge').disabled=!f;
+ txt('flagName',f?f.name:'이미지 선택 또는 끌어놓기');
+ txt('flagDim',f?f.dim+' px':'');
+ txt('flagNote',f?'각 국기를 누르면 해당 png만 저장합니다.':'이미지를 올리지 않으면 국기는 최종본에서 제외됩니다.')
+}
+$('clearFlag').onclick=()=>{draft.flag=null;touch();showFlag()};
+function download(url,name){let a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove()}
+function saveFlag(size){
+ let tag=$('tag').value.trim();if(!/^[a-z0-9_+-]+$/i.test(tag))tag='flag';
+ download(draft.flag[size],tag+'_'+(size==='small'?'27*18':'68*44')+'.png')
+}
+$('saveSmall').onclick=()=>saveFlag('small');$('saveLarge').onclick=()=>saveFlag('large');
+function palette(){
+ txt('ribInfo',draft.sr?'ID '+(draft.sr.id??'없음')+' 색상('+draft.colors.length+')':'없음')
+}
+function showRibbon(){
+ palette();$('ribId').value=draft.sr?.id??'';
+ const box=$('ribColors');box.replaceChildren();
+ draft.colors.forEach((c,i)=>{
+  let row=document.createElement('div');row.className='row';
+  row.innerHTML='<div class="chooser grow"><input type="color" aria-label="리본 색상 '+(i+1)+'"><input class="text" maxlength="7" spellcheck="false" aria-label="리본 HEX '+(i+1)+'"></div><button class="icon remove" title="색상 삭제" aria-label="색상 삭제">삭제</button>';
+  let [picker,text]=row.querySelectorAll('input');colorFields(picker,text,c.value,value=>{c.value=value;palette()});
+  row.querySelector('button').onclick=()=>{draft.colors.splice(i,1);touch();showRibbon()};
+  box.appendChild(row)
+ })
+}
+$('ribId').oninput=()=>{draft.sr={id:$('ribId').value.trim()};touch();palette()};
+$('plusColor').onclick=()=>{if(!draft.sr)draft.sr={id:'20'};draft.colors.push({value:'#FFFFFF'});touch();showRibbon()};
+function edit(data=fresh(),position=-1){
+ draft=clone(data);active=position;dirty=false;clearErrors();txt('status','');$('toast').hidden=true;
+ txt('editTitle',position!==-1?'변경 내용 편집':draft.source?'기존 문명 수정':'새 문명 만들기');
+ txt('stageText',position!==-1?'변경 목록에 반영':'변경 목록에 추가');
+ $('tag').value=draft.tag;hintTag();colorFields($('mainColor'),$('mainHex'),draft.main,updateMain);updateMain(draft.main);
+ $('rib').open=false;showRibbon();showFlag();renderQueue()
+}
+$('reset').onclick=()=>{if(resetOk())edit()};
+function stage(){
+ try{
+  clearErrors();let item=clone(draft);item.tag=$('tag').value.trim();
+  check(item.tag,'문명 태그를 입력하세요.');validTag(item.tag);
+  for(const inp of [$('mainHex'),...$('ribColors').querySelectorAll('input.text')]){
+   if(!/^#?[0-9a-f]{6}$/i.test(inp.value.trim())){if(inp!==$('mainHex'))$('rib').open=true;inp.focus();throw Error('색상값을 #RRGGBB 형식으로 입력하세요.')}
+  }
+  if(item.sr&&(item.sr.id===''||item.colors.length===0)&&(!item.source||dirty)){
+   $('rib').open=true;throw Error('리본 ID와 색상을 확인하세요.')
+  }
+  let next=queue.slice();if(active>=0)next[active]=item;else next.push(item);
+  plan(base,next);writeCiv(item);
+  const appended=active<0;
+  queue=next;unsaved=true;edit();
+  if(appended)$('entries').scrollTop=$('entries').scrollHeight;
+  toast(item.tag+' ,  변경 목록에 반영했습니다.');$('tag').focus()
+ }catch(e){setError(e)}
+}
+$('stage').onclick=stage;
+$('editPanel').onkeydown=e=>{
+ if(e.key==='Enter'&&!e.isComposing&&e.target.matches('input:not([type=color])')){e.preventDefault();stage()}
+};
+function removeAt(i){
+ const item=queue[i];if(!item)return;
+ const warning=i===active&&dirty?'\n현재 편집 중인 문명의 입력 내용도 사라집니다.':'';
+ if(!confirm('「'+item.tag+'」 문명의 변경 사항을 삭제할까요?'+warning))return;
+ $('toast').hidden=true;
+ queue.splice(i,1);unsaved=!!queue.length;txt('status','');clearErrors();
+ if(active===i)edit();else{if(active>i)active--;renderQueue();hintTag()}
+}
+$('clearQueue').onclick=()=>{if(confirm('변경 목록을 비우고 입력 내용을 초기화할까요?')){queue=[];unsaved=false;edit()}};
+function renderQueue(){
+ const result=plan(base,queue),fc=queue.filter(c=>c.flag).length;
+ txt('count',queue.length);$('clearQueue').hidden=!queue.length;$('export').disabled=!queue.length;
+ txt('civCount',queue.length);txt('smallCount',fc);txt('largeCount',fc);
+  const changes=$('changes');changes.replaceChildren();
+ function addLine(title,content){let line=document.createElement('div'),c=document.createElement('code');c.textContent=content;line.append(title+'  ',c);changes.append(line)}
+ if(result.extra.length)addLine('신규',result.extra.join(';')+';');
+ if(result.renames.size)addLine('교체',[...result.renames].map(([old,v])=>old+' → '+v).join(', '));
+ if(queue.length&&!changes.childNodes.length)changes.textContent='기존 문명 목록 유지';
+ let list=$('entries'),previousScroll=list.scrollTop;list.replaceChildren();
+ queue.forEach((item,i)=>{
+  let row=document.createElement('div');row.className='entry row'+(active===i?' active':'');
+  row.innerHTML='<button class="item"></button><span></span><button type="button" class="remove">X</button>';
+  let type=item.source&&base.tags.has(key(item.source))?(item.source===item.tag?'수정':'태그 교체'):'신규';
+  row.querySelector('.item').textContent=item.tag;
+  row.querySelector('span').textContent=type+' '+item.main+' ('+(item.flag?2:0)+')'+(active===i?' 편집 중':'');
+  row.querySelector('.item').onclick=()=>{if(resetOk()){edit(item,i);$('editPanel').scrollIntoView({block:'nearest'})}};
+  const remove=row.querySelector('.remove');
+  remove.title=item.tag+' 변경 사항 삭제';remove.setAttribute('aria-label',remove.title);
+  remove.onclick=()=>removeAt(i);list.appendChild(row)
+ });
+ list.scrollTop=previousScroll;
+ txt('zipHint',queue.some(q=>q.source&&q.source!==q.tag&&!q.flag)?'태그를 바꾼 문명의 국기는 새 파일명으로 직접 준비하세요.':queue.length?'문명을 눌러 다시 편집할 수 있습니다.':'변경 목록에 담긴 문명만 저장됩니다.')
+}
+$('export').onclick=guard(async()=>{
+ if(dirty&&!confirm('현재 편집 중인 내용은 아직 반영되지 않았습니다. 변경 목록에 있는 문명만 저장할까요?'))return;
+ txt('status','ZIP 파일을 만드는 중입니다...');
+ let data;try{data=await archive(base,queue)}finally{txt('status','')}
+ const url=URL.createObjectURL(new Blob([data],{type:'application/zip'}));
+ download(url,'civdata.zip');setTimeout(()=>URL.revokeObjectURL(url),60000);
+ unsaved=false;txt('status','문명('+queue.length+') ZIP 다운로드 요청.')
+},'exportError');
+
+</script>
+</body>
+</html>
