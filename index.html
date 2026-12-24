@@ -20,6 +20,14 @@ input.text { width: 8em }
 [hidden] { display: none !important }
 #entries { max-height: 16em; overflow: auto }
 #entries .item { overflow-wrap: anywhere }
+#entries .entry { display:grid; grid-template-columns:fit-content(38%) minmax(0,1fr) auto }
+#entries .remove { border:0; background:none; color:#d00000; padding:.15em .45em }
+#editPanel, #queuePanel, #languages { min-width:0 }
+#languages input { min-width:8em; flex:1 }
+#languages textarea { width:100%; box-sizing:border-box; font:16px/1.5 monospace; resize:vertical }
+#languagePanel { margin:.7em 0 }
+#languagePanel h3 { font-size:1.08em; margin:.5em 0 }
+#languageHelp { font-size:.92em }
 #guide { max-width: 44em }
 details { margin: .7em 0 }
 img { vertical-align: middle }
@@ -65,6 +73,13 @@ body.busy { cursor: progress }
 <div class="row"><label for="ribId">리본 ID</label><input class="text" id="ribId" autocomplete="off"></div>
 <div id="ribColors"></div><button id="plusColor">색상 추가</button>
 </details>
+<section id="languagePanel">
+<h3>(<span id="langCount">0</span>) 언어 파일 (선택 사항)</h3>
+<input type="file" id="languageFile" accept=".properties" multiple hidden>
+<button id="loadLanguages" type="button">languages/civilizations/Bundle_(언어코드).properties 불러오기</button>
+<div id="languages"></div>
+<p id="languageError" role="alert"></p>
+</section>
 <button id="stage"><span id="stageText">변경 목록에 추가</span></button>
 <span id="toast" hidden role="status"></span>
 <p role="alert" id="editError"></p>
@@ -74,6 +89,7 @@ body.busy { cursor: progress }
 <div id="entries" role="region" aria-label="변경된 문명 목록" tabindex="0"></div>
 <button id="clearQueue" hidden>모두 비우기</button>
 <p><span id="civCount">0</span> 문명 파일 변경됨, <span id="smallCount">0</span> 국기 파일 변경됨 (<span id="largeCount">0</span>)</p>
+<p id="langSummary" role="status"></p>
 <div id="changes"></div>
 <p><button disabled id="export">ZIP으로 일괄 저장</button></p>
 <p id="exportError" role="alert"></p><p id="zipHint"></p><p id="status" role="status"></p>
@@ -83,8 +99,8 @@ body.busy { cursor: progress }
 <details id="guide"><summary>사용법</summary>
 <p>1. Age_of_Civilizations을 열고 새 문명 태그를 입력하거나 기존 문명 파일을 불러옵니다.</p>
 <p>2. 국기 이미지를 올리면 자동으로 크기가 27*18과 68*44로 조정되고, 파일 형식이 png로 변환됩니다. 대부분의 이미지 형식을 지원합니다.</p>
-<p>3. 문명마다 변경 목록에 추가하고 zip으로 일괄 저장합니다.</p>
-<p>4. zip 파일의 압축을 풀고 game/ 경로에 붙여넣습니다.</p>
+<p>3. 선택 사항으로, languages/civilizations/의 Bundle_(언어파일).properties 언어 파일을 불러옵니다. 문명 이름을 입력하고 문명마다 변경 목록에 추가합니다. 목록에서 문명을 지우면 properties에 적은 이름도 사라집니다.</p>
+<p>4. ZIP으로 일괄 저장한 뒤 압축을 풀고 game/ 경로에 붙여넣습니다.</p>
 <p>ps. ZIP에는 civilizations, flags, flagsH 폴더가 포함됩니다. 탭을 닫거나 새로고침하면 모든 작업 내용이 사라지니 주의하십시오.</p>
 </details>
 <script>
@@ -207,7 +223,7 @@ function plan(base,queue){
  for(let entry of queue){
   const {tag,source}=entry;validTag(tag);
   let t=key(tag),s=source?key(source):'';
-  check(!seen.has(t),'변경 목록에 같은 태그가 있습니다. 목록에서 해당 문명을 선택해 수정하세요.');
+  check(!seen.has(t),'변경 목록에 같은 태그가 있습니다. 목록에서 해당 문명을 선택하고 수정하세요.');
   check(!s||!sources.has(s),'같은 원본 문명을 두 번 수정할 수 없습니다. 변경 목록에서 기존 작업을 선택하세요.');
   check(!base.tags.has(t)||t===s,'이미 등록된 태그입니다. 기존 문명 파일을 불러오거나 다른 태그를 입력하세요.');
   if(s)sources.add(s);seen.add(t);
@@ -240,16 +256,20 @@ async function convertFlag(file){
   return {name:file.name,dim:img.naturalWidth+' × '+img.naturalHeight,small:renderFlag(img,27,18),large:renderFlag(img,68,44)}
  }finally{URL.revokeObjectURL(url)}
 }
-async function archive(base,queue){
- check(queue.length,'먼저 문명을 변경 목록에 추가하세요.');
- const result=plan(base,queue),entries=['civilizations/','flags/','flagsH/'].map(dir=>[dir,new Uint8Array()]);
- entries.push(['civilizations/'+CATALOG,base.encode(result.text)]);
+async function archive(base,queue,languages=changedBundles(queue)){
+ check(queue.length||languages.length,'문명을 변경 목록에 추가하거나 언어 파일을 수정하세요.');
+ const result=plan(base,queue),entries=(queue.length?['civilizations/','flags/','flagsH/']:[]).map(dir=>[dir,new Uint8Array()]);
+ if(queue.length)entries.push(['civilizations/'+CATALOG,base.encode(result.text)]);
  for(const item of queue){
   entries.push(['civilizations/'+item.tag,writeCiv(item)]);
   if(item.flag){
    entries.push(['flags/'+item.tag+'.png',from64(item.flag.small.split(',')[1])]);
    entries.push(['flagsH/'+item.tag+'.png',from64(item.flag.large.split(',')[1])])
   }
+ }
+ if(languages.length){
+  entries.push(['languages/',new Uint8Array()],['languages/civilizations/',new Uint8Array()]);
+  for(const {name,text,b} of languages)entries.push(['languages/civilizations/'+name,b.encode(text)])
  }
  return packageZip(entries)
 }
@@ -259,13 +279,222 @@ const initialRibbon=()=>[{value:'#FFD600'},{value:'#005BBB'}];
 const fresh=()=>({tag:'',source:null,main:'#4169E1',sr:{id:'20'},colors:initialRibbon(),flag:null});
 const clone=item=>({...item,sr:item.sr?{...item.sr}:null,colors:item.colors.map(c=>({...c}))});
 let base=null,queue=[],draft=fresh(),active=-1,dirty=false,unsaved=false,busy=false,timer;
+const bundles=new Map();
+let pendingNames=new Map(),pendingOrder=new Map(),nameSequence=0;
+function decodeProp(s){
+ return s.replace(/\\(?:u([\da-fA-F]{4})|(.))/g,(_,u,c)=>u?String.fromCharCode(parseInt(u,16)):({t:'\t',n:'\n',r:'\r',f:'\f'})[c]??c)
+}
+function propValue(s,ascii){
+ let v=s.replace(/\\/g,'\\\\').replace(/\t/g,'\\t').replace(/\r/g,'\\r').replace(/\n/g,'\\n').replace(/\f/g,'\\f').replace(/^ /,'\\ ');
+ return ascii?v.replace(/[^\x20-\x7e]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0')):v
+}
+function parseProps(text){
+ const map=new Map();
+ let pos=0;
+
+ while(pos<text.length){
+  const begin=pos;let logical='',end=pos,first=true;
+  do{
+   const match=/[^\r\n]*(?:\r\n|\r|\n|$)/y;match.lastIndex=pos;
+   const physical=match.exec(text)[0];let line=physical;pos=match.lastIndex;
+   line=line.replace(/[\r\n]+$/,'');end=pos-(physical.length-line.length);
+   if(first&&/^[ \t\f]*(?:[#!]|$)/.test(line))break;
+   logical+=first?line:line.replace(/^[ \t\f]+/,'');first=false;
+   let i=line.length;while(i&&line[i-1]==='\\')i--;
+   if((line.length-i)%2===0||pos>=text.length)break;
+   logical=logical.slice(0,-1)
+  }while(pos<text.length);
+  if(!logical)continue;
+  const m=/^([ \t\f]*)((?:\\.|[^\s:=\\])+)((?:[ \t\f]*[=:][ \t\f]*|[ \t\f]+)?)(.*)$/.exec(logical);
+  if(!m)continue;
+  const tag=decodeProp(m[2]);
+  const record={begin,end,after:pos,indent:m[1],key:m[2],sep:m[3],value:decodeProp(m[4]),raw:m[4]};
+  if(!map.has(tag))map.set(tag,[]);
+  map.get(tag).push(record)
+ }
+ return map
+}
+function readBundle(name,bytes){
+ const m=/^Bundle_([a-z0-9]+(?:[_-][a-z0-9]+)*)\.properties$/i.exec(name);
+ check(m,'언어 코드가 있는 파일을 선택하세요.');
+ const wide=bytes[0]===255&&bytes[1]===254?'LE':bytes[0]===254&&bytes[1]===255?'BE':'';
+ const offset=wide?2:bytes[0]===239&&bytes[1]===187&&bytes[2]===191?3:0;
+ const bom=bytes.slice(0,offset);let source;
+ try{source=new TextDecoder(wide?'utf-16'+wide.toLowerCase():'utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(offset))}
+ catch(e){throw Error(name+' 문자 인코딩을 읽을 수 없습니다. utf-8로 저장하고 다시 선택해보세요.')}
+ check(!source.includes('\0'),'언어 파일에 잘못된 문자가 있습니다.');
+ function encode(s){
+  if(wide){
+   const b=new Uint8Array(offset+2*s.length),v=new DataView(b.buffer);b.set(bom);
+   for(let i=0;i<s.length;i++)v.setUint16(offset+i*2,s.charCodeAt(i),wide==='LE');
+   return b
+  }
+  const data=enc.encode(s),b=new Uint8Array(offset+data.length);b.set(bom);b.set(data,offset);return b
+ }
+ const code=m[1],id=key(code);
+ return {name,code,id,source,text:source,lastSaved:source,encode,eol:source.match(/\r\n|\n|\r/)?.[0]||'\n',
+  ascii:!/[\u0080-\uFFFF]/.test(source)&&/\\u[\da-fA-F]{4}/.test(source),index:parseProps(source)}
+}
+function lookup(b,tag,source){
+ const current=b.index.get(tag),old=source&&source!==tag?b.index.get(source):null;
+ const records=current||old;
+ return records?records[records.length-1]:null
+}
+function bundleText(b,items){
+ const removed=new Map(),extra=[];
+ for(const item of items){
+  const {tag,source}=item,edit=item.names?.get(b.id);
+  const old=source&&source!==tag?b.index.get(source):null;
+  const current=b.index.get(tag);
+  if(edit===undefined&&(!old||current))continue;
+  const r=lookup(b,tag,source);
+  const value=edit??r?.value;
+  if(value===undefined||(!value.trim()&&!old))continue;
+
+  for(const rec of current||old||[])removed.set(rec.begin,rec.after);
+  const escaped=propValue(value,b.ascii||!!r?.raw.match(/\\u[\da-fA-F]{4}/));
+  extra.push({seq:item.nameOrder?.get(b.id)??0,line:tag+' = '+escaped})
+ }
+ if(!extra.length)return b.text;
+ let out='',p=0;
+ for(const [begin,after] of [...removed].sort((a,b)=>a[0]-b[0])){
+  out+=b.text.slice(p,begin);p=after
+ }
+ out+=b.text.slice(p);
+ const nl=b.eol,hasFinal=/[\r\n]$/.test(b.text);
+ if(out&&!/[\r\n]$/.test(out))out+=nl;
+
+ if(/(?:^|[^\\])(?:\\\\)*\\(?:\r\n|\r|\n)$/.test(out))out+=nl;
+ return out+extra.sort((a,b)=>a.seq-b.seq).map(e=>e.line).join(nl)+(hasFinal?nl:'')
+}
+function changedBundles(items=queue){
+ const files=[];
+ for(const b of bundles.values()){
+  const text=bundleText(b,items);
+  if(text!==b.source)files.push({name:b.name,text,b})
+ }
+ return files
+}
+function resetManualText(b){
+ if(b.text===b.source)return;
+ b.text=b.source;
+ b.index=parseProps(b.source);
+ b.raw.value=b.source;
+}
+function syncLanguageView(b,out){
+ const name=pendingNames.get(b.id);
+ const hasName=!!name?.trim();
+ const generated=hasName||queue.some(item=>item.names?.has(b.id));
+ const tag=$('tag').value.trim();
+ let preview=out;
+ if(hasName&&tag&&(active<0||queue[active]?.tag!==tag)){
+  const item={tag,source:draft.source,names:new Map([[b.id,name]]),nameOrder:pendingOrder};
+  preview=bundleText(b,[...queue.filter((q,i)=>i!==active&&q.tag!==tag),item])
+ }
+ if(generated){
+  if(b.raw.value!==preview.replace(/\r\n?/g,'\n')){
+   b.raw.value=preview;b.raw.scrollTop=b.raw.scrollHeight
+  }
+ }else if(b.raw.readOnly)b.raw.value=b.text;
+ b.raw.readOnly=generated;
+ b.summary.textContent=b.name+(generated?' 미리보기':' 원문 편집')
+}
+function updateLangStatus(){
+ const n=changedBundles().length;
+ txt('langCount',bundles.size);txt('langSummary',bundles.size?'수정된 언어 파일('+n+')':'');
+ $('export').disabled=!queue.length&&!n;
+ for(const b of bundles.values())if(b.note){
+  const out=bundleText(b,queue);
+  syncLanguageView(b,out);
+  b.note.textContent=out!==b.source?'수정됨':'';
+  b.tail.textContent=out!==b.text?'추가 '+out.trimEnd().split(/\r\n|\n|\r/).pop():''
+ }
+}
+function refreshNames(){
+ const tag=$('tag').value.trim();
+ for(const b of bundles.values()){
+  if(!b.input)continue;
+  const rec=lookup(b,tag,draft.source);
+  b.input.value=pendingNames.get(b.id)??rec?.value??'';
+  b.input.placeholder=tag?tag+' 문명 이름':'문명 이름'
+ }
+}
+function applyDraftNames(item){
+ item.names=new Map();item.nameOrder=new Map();
+ for(const b of bundles.values()){
+  if(!pendingNames.has(b.id))continue;
+  const val=pendingNames.get(b.id);
+  if(val.trim()){
+   item.names.set(b.id,val);
+   item.nameOrder.set(b.id,pendingOrder.get(b.id)??0)
+  }
+ }
+}
+function displayBundles(){
+ const holder=$('languages');holder.replaceChildren();
+ $('languageHelp').hidden=!bundles.size;
+ for(const b of bundles.values()){
+  let group=document.createElement('div');
+  group.innerHTML='<div class="row"><label></label><input type="text" autocomplete="off"><span></span><button type="button">제거</button></div><div class="lastLine"></div><details><summary></summary><textarea rows="10" wrap="off" spellcheck="false"></textarea></details>';
+  const label=group.querySelector('label'),input=b.input=group.querySelector('input'),raw=group.querySelector('textarea');
+  input.id='name_'+b.id;label.htmlFor=input.id;label.textContent='언어 코드 '+b.code+' 문명 이름';
+  input.value='';b.note=group.querySelector('span');b.tail=group.querySelector('.lastLine');
+  b.raw=raw;b.summary=group.querySelector('summary');
+  raw.setAttribute('aria-label',b.name+' 파일 내용');raw.value=b.text;
+  input.oninput=()=>{
+   if(input.value.trim())resetManualText(b);
+   pendingNames.set(b.id,input.value);pendingOrder.set(b.id,++nameSequence);
+   const tag=$('tag').value.trim();
+   if(active>=0&&queue[active].tag===tag){
+
+    const current=queue[active];
+    current.names??=new Map();current.nameOrder??=new Map();
+    if(input.value.trim()){
+     current.names.set(b.id,input.value);current.nameOrder.set(b.id,nameSequence)
+    }else{
+     current.names.delete(b.id);current.nameOrder.delete(b.id)
+    }
+    unsaved=true;txt('status','');clearErrors();updateLangStatus()
+   }else{
+    touch();updateLangStatus();
+    b.tail.textContent=tag&&input.value.trim()?'추가할 줄  '+tag+' = '+input.value:''
+   }
+  };
+  raw.oninput=()=>{
+   if(raw.readOnly)return;
+   b.text=raw.value===b.source.replace(/\r\n?/g,'\n')?b.source:raw.value.replace(/\n/g,b.eol);
+   b.index=parseProps(b.text);
+   if(!pendingNames.has(b.id))input.value=lookup(b,$('tag').value.trim(),draft.source)?.value??'';
+   txt('status','');clearErrors();updateLangStatus()
+  };
+  group.querySelector('button').onclick=()=>{
+   if(!confirm(b.name+' 파일을 제외할까요? 이 언어에 입력한 변경 내용도 지워집니다.'))return;
+   pendingNames.delete(b.id);pendingOrder.delete(b.id);bundles.delete(b.id);
+   for(const item of queue)item.names?.delete(b.id);
+   txt('status','');displayBundles()
+  };
+  holder.appendChild(group)
+ }
+ refreshNames();updateLangStatus()
+}
+async function openBundles(files){
+ const next=new Map();
+ for(const file of files){
+  const b=readBundle(file.name,new Uint8Array(await file.arrayBuffer()));
+  check(!next.has(b.id)&&!bundles.has(b.id),b.code+' 언어는 이미 선택했습니다. 교체하려면 기존 파일을 먼저 제거하세요.');
+  next.set(b.id,b)
+ }
+ for(const [id,b] of next)bundles.set(id,b);
+ txt('status','');displayBundles()
+}
+
 function toast(s){txt('toast',s);$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3000)}
 function setError(error,where='editError'){
  const id=base?where:'initialError';
  txt(id,error instanceof RangeError?'파일이 손상되었거나 지원하지 않는 형식입니다.':error.message||String(error));
  $(id).scrollIntoView({block:'nearest'})
 }
-function clearErrors(){for(let id of ['initialError','editError','exportError'])txt(id,'')}
+function clearErrors(){for(let id of ['initialError','editError','exportError','languageError'])txt(id,'')}
 function touch(){dirty=true;clearErrors();txt('status','')}
 function resetOk(){return !dirty||confirm('아직 변경 목록에 반영하지 않은 입력을 지울까요?')}
 function guard(fn,where){return async(...args)=>{
@@ -274,8 +503,8 @@ function guard(fn,where){return async(...args)=>{
  try{await fn(...args)}catch(e){setError(e,where)}
  finally{busy=false;document.querySelector('main').inert=false;document.body.classList.remove('busy')}
 }}
-function hookFile(input,drop,handler){
- const field=$(input),receive=guard(handler);
+function hookFile(input,drop,handler,where){
+ const field=$(input),receive=guard(handler,where);
  const send=list=>{const files=[...list];if(files.length)receive(field.multiple?files:files[0])};
  field.onchange=()=>{send(field.files);field.value=''};
  const target=$(drop);
@@ -286,13 +515,13 @@ function hookFile(input,drop,handler){
 }
 window.addEventListener('dragover',e=>e.preventDefault());
 window.addEventListener('drop',e=>e.preventDefault());
-window.addEventListener('beforeunload',e=>{if(dirty||unsaved){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(dirty||unsaved||[...bundles.values()].some(b=>b.text!==b.lastSaved)){e.preventDefault();e.returnValue=''}});
 $('changeIndex').onclick=()=>$('indexFile').click();
 async function openIndex(file){
  check(/^Age_of_Civilizations(?:\s*\(\d+\))?(?:\.txt)?$/i.test(file.name),'Age_of_Civilizations 파일을 선택하세요.');
  const loaded=readCatalog(new Uint8Array(await file.arrayBuffer()));
- if((queue.length||dirty)&&!confirm('목록을 바꾸면 현재 작업이 초기화됩니다. 계속할까요?'))return;
- base=loaded;queue=[];unsaved=false;
+ if((queue.length||dirty||bundles.size)&&!confirm('목록을 바꾸면 현재 작업이 초기화됩니다. 계속할까요?'))return;
+ base=loaded;queue=[];unsaved=false;bundles.clear();displayBundles();
  $('start').hidden=true;$('work').hidden=false;txt('total',base.tags.size.toLocaleString('ko-KR'));
  edit();window.scrollTo(0,0)
 }
@@ -329,6 +558,7 @@ async function openFlag(file){
 hookFile('indexFile','indexDrop',openIndex);
 hookFile('countryFile','loadCountry',openCivs);
 hookFile('flagFile','flagDrop',openFlag);
+hookFile('languageFile','loadLanguages',openBundles,'languageError');
 function hintTag(){
  let tag=$('tag').value.trim(),s=draft.source,found=s&&base.tags.has(key(s));
  let hint='태그가 문명 파일명이 됩니다.',warn=false;
@@ -342,7 +572,14 @@ function hintTag(){
  }
  txt('tagHint',hint);$('tagHint').classList.toggle('warn',warn)
 }
-$('tag').oninput=()=>{touch();hintTag()};
+$('tag').oninput=()=>{
+ touch();hintTag();refreshNames();
+ for(const b of bundles.values())if(pendingNames.has(b.id)){
+  const tag=$('tag').value.trim(),value=pendingNames.get(b.id);
+  syncLanguageView(b,bundleText(b,queue));
+  b.tail.textContent=tag&&value.trim()?'추가할 줄  '+tag+' = '+value:''
+ }
+};
 function colorFields(picker,input,value,change){
  picker.value=value;input.value=value;
  picker.oninput=()=>{input.value=picker.value.toUpperCase();touch();change(input.value)};
@@ -387,7 +624,7 @@ function edit(data=fresh(),position=-1){
  draft=clone(data);active=position;dirty=false;clearErrors();txt('status','');$('toast').hidden=true;
  txt('editTitle',position!==-1?'변경 내용 편집':draft.source?'기존 문명 수정':'새 문명 만들기');
  txt('stageText',position!==-1?'변경 목록에 반영':'변경 목록에 추가');
- $('tag').value=draft.tag;hintTag();colorFields($('mainColor'),$('mainHex'),draft.main,updateMain);updateMain(draft.main);
+ pendingNames=new Map(data.names||[]);pendingOrder=new Map(data.nameOrder||[]);$('tag').value=draft.tag;hintTag();refreshNames();colorFields($('mainColor'),$('mainHex'),draft.main,updateMain);updateMain(draft.main);
  $('rib').open=false;showRibbon();showFlag();renderQueue()
 }
 $('reset').onclick=()=>{if(resetOk())edit()};
@@ -402,7 +639,7 @@ function stage(){
    $('rib').open=true;throw Error('리본 ID와 색상을 확인하세요.')
   }
   let next=queue.slice();if(active>=0)next[active]=item;else next.push(item);
-  plan(base,next);writeCiv(item);
+  applyDraftNames(item);plan(base,next);writeCiv(item);changedBundles(next);
   const appended=active<0;
   queue=next;unsaved=true;edit();
   if(appended)$('entries').scrollTop=$('entries').scrollHeight;
@@ -424,7 +661,7 @@ function removeAt(i){
 $('clearQueue').onclick=()=>{if(confirm('변경 목록을 비우고 입력 내용을 초기화할까요?')){queue=[];unsaved=false;edit()}};
 function renderQueue(){
  const result=plan(base,queue),fc=queue.filter(c=>c.flag).length;
- txt('count',queue.length);$('clearQueue').hidden=!queue.length;$('export').disabled=!queue.length;
+ txt('count',queue.length);$('clearQueue').hidden=!queue.length;updateLangStatus();
  txt('civCount',queue.length);txt('smallCount',fc);txt('largeCount',fc);
   const changes=$('changes');changes.replaceChildren();
  function addLine(title,content){let line=document.createElement('div'),c=document.createElement('code');c.textContent=content;line.append(title+'  ',c);changes.append(line)}
@@ -444,15 +681,17 @@ function renderQueue(){
   remove.onclick=()=>removeAt(i);list.appendChild(row)
  });
  list.scrollTop=previousScroll;
- txt('zipHint',queue.some(q=>q.source&&q.source!==q.tag&&!q.flag)?'태그를 바꾼 문명의 국기는 새 파일명으로 직접 준비하세요.':queue.length?'문명을 눌러 다시 편집할 수 있습니다.':'변경 목록에 담긴 문명만 저장됩니다.')
+ txt('zipHint',queue.some(q=>q.source&&q.source!==q.tag&&!q.flag)?'태그를 바꾼 문명의 국기는 새 파일명으로 직접 준비하세요.':queue.length?'문명을 눌러 다시 편집할 수 있습니다.':'변경 목록에 담긴 문명과 수정한 언어 파일만 저장됩니다.')
 }
 $('export').onclick=guard(async()=>{
- if(dirty&&!confirm('현재 편집 중인 내용은 아직 반영되지 않았습니다. 변경 목록에 있는 문명만 저장할까요?'))return;
+ if(dirty&&!confirm('아직 변경 목록에 반영하지 않은 입력은 제외됩니다. 반영된 내용만 저장할까요?'))return;
  txt('status','ZIP 파일을 만드는 중입니다...');
- let data;try{data=await archive(base,queue)}finally{txt('status','')}
+ const languages=changedBundles();
+ let data;try{data=await archive(base,queue,languages)}finally{txt('status','')}
  const url=URL.createObjectURL(new Blob([data],{type:'application/zip'}));
  download(url,'civdata.zip');setTimeout(()=>URL.revokeObjectURL(url),60000);
- unsaved=false;txt('status','문명('+queue.length+') ZIP 다운로드 요청.')
+ for(const b of bundles.values())b.lastSaved=b.text;
+ unsaved=false;txt('status','문명('+queue.length+') 언어 파일('+languages.length+') ZIP 다운로드 요청.')
 },'exportError');
 
 </script>
